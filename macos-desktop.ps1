@@ -21,7 +21,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('start', 'stop', 'status', 'cores', 'help')]
+    [ValidateSet('start', 'stop', 'status', 'cores', 'engine', 'clean', 'help')]
     [string]$Command = 'help',
 
     [Alias('full-desktop')]
@@ -40,6 +40,11 @@ param(
     [int]$WaitTimeout = 180,        # seconds to wait for QEMU to appear
 
     [switch]$Force,                 # stop: power off at once
+    [string]$EngineDir,             # where engine builds are kept
+    [switch]$OldEngines,            # clean: also remove engines other than the current one
+    [switch]$Logs,                  # clean: also remove rotated QEMU logs
+    [string[]]$Installers,          # clean: macOS installer downloads to delete (names from reims-ctl downloads)
+    [switch]$KeepZip,               # engine install: keep the downloaded archive
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$Rest
 )
@@ -53,6 +58,7 @@ function Fail([string]$msg) {
 
 
 # Allow GNU-style flags such as --full-desktop / --no-pin / --vm NAME.
+$Pos = @()
 for ($i = 0; $i -lt $Rest.Count; $i++) {
     switch ($Rest[$i]) {
         '--full-desktop' { $FullDesktop = $true }
@@ -65,6 +71,12 @@ for ($i = 0; $i -lt $Rest.Count; $i++) {
         '--affinity'     { $AffinityMask = $Rest[++$i] }
         '--priority'     { $Priority = $Rest[++$i] }
         '--wait-timeout' { $WaitTimeout = [int]$Rest[++$i] }
+        '--engine-dir'   { $EngineDir = $Rest[++$i] }
+        '--old-engines'  { $OldEngines = $true }
+        '--logs'         { $Logs = $true }
+        '--installers'   { $Installers = @($Rest[++$i] -split ',') }
+        '--keep-zip'     { $KeepZip = $true }
+        { $_ -notlike '-*' } { $Pos += $Rest[$i] }
         default          { Fail "Unknown option '$($Rest[$i])'. Run '.\macos-desktop.ps1 help'." }
     }
 }
@@ -72,10 +84,24 @@ for ($i = 0; $i -lt $Rest.Count; $i++) {
 # ---------- path discovery ----------
 $WsmRuntime = Join-Path $env:LOCALAPPDATA 'Programs\WSM\runtime'
 
+# Engines (reims-vgpu builds) this tool installs: one folder per release tag.
+if (-not $EngineDir) { $EngineDir = if ($env:MFD_ENGINE_DIR) { $env:MFD_ENGINE_DIR } else { Join-Path $env:LOCALAPPDATA 'macos-full-desktop\engines' } }
+$CurrentFile = Join-Path $EngineDir 'current.txt'
+
+function Get-CurrentEngine {
+    if (Test-Path -LiteralPath $CurrentFile) {
+        $t = (Get-Content -LiteralPath $CurrentFile -Raw).Trim()
+        if ($t -and (Test-Path -LiteralPath (Join-Path $EngineDir "$t\bin\reims-ctl.exe"))) { return $t }
+    }
+    return $null
+}
+
 function Resolve-ReimsCtl {
     $candidates = @()
     if ($ReimsCtl)          { $candidates += $ReimsCtl }
     if ($env:REIMS_CTL_EXE) { $candidates += $env:REIMS_CTL_EXE }
+    $cur = Get-CurrentEngine
+    if ($cur)               { $candidates += (Join-Path $EngineDir "$cur\bin\reims-ctl.exe") }
     $cmd = Get-Command reims-ctl.exe -ErrorAction SilentlyContinue
     if ($cmd)               { $candidates += $cmd.Source }
     $candidates += (Join-Path $env:LOCALAPPDATA 'Programs\WSM\cache\cargo\bin\reims-ctl.exe')
@@ -238,7 +264,154 @@ function Do-Status {
     }
 }
 
+# ---------- engines ----------
+$Repo = 'steelbrain/reims-vgpu'
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+function Get-Releases {
+    try { Invoke-RestMethod "https://api.github.com/repos/$Repo/releases?per_page=40" -Headers @{ 'User-Agent' = 'macos-full-desktop' } }
+    catch { Fail "Could not reach GitHub to list releases: $($_.Exception.Message)" }
+}
+
+function Find-Release([string]$which) {
+    $rels = Get-Releases
+    $r = switch ($which) {
+        'stable'  { $rels | Where-Object { -not $_.prerelease -and -not $_.draft } | Select-Object -First 1 }
+        'nightly' { $rels | Where-Object { $_.tag_name -like 'nightly-*' } | Select-Object -First 1 }
+        default   { $rels | Where-Object { $_.tag_name -eq $which } | Select-Object -First 1 }
+    }
+    if (-not $r) { Fail "No release '$which' found. See: .\macos-desktop.ps1 engine list" }
+    return $r
+}
+
+function Get-Installed {
+    if (-not (Test-Path -LiteralPath $EngineDir)) { return @() }
+    Get-ChildItem -LiteralPath $EngineDir -Directory | Where-Object { $_.Name -ne '_cache' -and (Test-Path (Join-Path $_.FullName 'bin\reims-ctl.exe')) } | ForEach-Object Name
+}
+
+function Get-FolderSize([string]$p) {
+    if (-not (Test-Path -LiteralPath $p)) { return 0 }
+    $s = (Get-ChildItem -LiteralPath $p -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+    if ($s) { return [long]$s } else { return 0 }
+}
+function Format-Size([long]$b) { if ($b -ge 1GB) { '{0:N1} GB' -f ($b / 1GB) } else { '{0:N0} MB' -f ($b / 1MB) } }
+
+function Backup-OpenCore {
+    $toml = Get-VmToml
+    if (-not $toml) { return }
+    $oc = Join-Path (Split-Path $toml) 'opencore.qcow2'
+    if (Test-Path -LiteralPath $oc) {
+        $bak = "$oc.$(Get-Date -Format yyyyMMdd-HHmmss).bak"
+        Copy-Item -LiteralPath $oc -Destination $bak
+        Write-Host "Backed up opencore.qcow2 to $bak"
+    }
+}
+
+function Use-Engine([string]$tag) {
+    if (-not (Test-Path -LiteralPath (Join-Path $EngineDir "$tag\bin\reims-ctl.exe"))) { Fail "Engine '$tag' is not installed. Run: .\macos-desktop.ps1 engine install $tag" }
+    if (Test-Running) { Fail "Stop the VM before switching engines: .\macos-desktop.ps1 stop" }
+    Backup-OpenCore
+    Set-Content -LiteralPath $CurrentFile -Value $tag
+    $script:Exe = Join-Path $EngineDir "$tag\bin\reims-ctl.exe"
+    Write-Host "Now using engine $tag."
+    Write-Host "Updating the VM's OpenCore image to this engine's drivers (same Mac identity)..."
+    & $Exe update-opencore $Vm
+    if ($LASTEXITCODE -ne 0) { Write-Host "warning: update-opencore failed; reims-ctl start will try again. Your old image is backed up." -ForegroundColor Yellow }
+}
+
+function Install-Engine([string]$which) {
+    $rel = Find-Release $which
+    $tag = $rel.tag_name -replace '^nightly-', ''
+    $dest = Join-Path $EngineDir $tag
+    if (Test-Path -LiteralPath (Join-Path $dest 'bin\reims-ctl.exe')) { Write-Host "Engine $tag is already installed."; Use-Engine $tag; return }
+    $asset = $rel.assets | Where-Object { $_.name -like 'reims-vgpu-*-windows-x86_64.zip' } | Select-Object -First 1
+    $sums  = $rel.assets | Where-Object { $_.name -eq 'SHA256SUMS' } | Select-Object -First 1
+    if (-not $asset) { Fail "Release $($rel.tag_name) has no Windows build." }
+    $cache = Join-Path $EngineDir '_cache'
+    New-Item -ItemType Directory -Force -Path $cache | Out-Null
+    $zip = Join-Path $cache $asset.name
+    Write-Host ("Downloading {0} ({1})..." -f $asset.name, (Format-Size $asset.size))
+    $old = $ProgressPreference; $ProgressPreference = 'SilentlyContinue'
+    try { Invoke-WebRequest $asset.browser_download_url -OutFile $zip -UseBasicParsing -Headers @{ 'User-Agent' = 'macos-full-desktop' } }
+    catch { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue; Fail "Download failed: $($_.Exception.Message)" }
+    finally { $ProgressPreference = $old }
+    if ($sums) {
+        $txt = (Invoke-WebRequest $sums.browser_download_url -UseBasicParsing -Headers @{ 'User-Agent' = 'macos-full-desktop' }).Content
+        if ($txt -is [byte[]]) { $txt = [Text.Encoding]::UTF8.GetString($txt) }
+        $want = ($txt -split "`n" | Where-Object { $_ -match "\s\*?$([regex]::Escape($asset.name))\s*$" } | Select-Object -First 1) -replace '\s.*$', ''
+        $got = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+        if (-not $want -or $want -ne $got) { Remove-Item -LiteralPath $zip -Force; Fail "Checksum mismatch for $($asset.name): download deleted." }
+        Write-Host "SHA256 verified."
+    } else { Write-Host "warning: release has no SHA256SUMS; not verified." -ForegroundColor Yellow }
+    $tmp = Join-Path $EngineDir "_tmp-$tag"
+    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
+    Expand-Archive -LiteralPath $zip -DestinationPath $tmp
+    $root = $tmp
+    $inner = @(Get-ChildItem -LiteralPath $tmp)
+    if ($inner.Count -eq 1 -and $inner[0].PSIsContainer) { $root = $inner[0].FullName }
+    if (-not (Test-Path -LiteralPath (Join-Path $root 'bin\reims-ctl.exe'))) { Remove-Item -LiteralPath $tmp -Recurse -Force; Fail "Unexpected archive layout: bin\reims-ctl.exe not found." }
+    Move-Item -LiteralPath $root -Destination $dest
+    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
+    if (-not $KeepZip) { Remove-Item -LiteralPath $zip -Force }
+    Write-Host "Installed engine $tag to $dest"
+    Use-Engine $tag
+}
+
+function Do-Engine {
+    $sub = if ($Pos.Count -gt 0) { $Pos[0] } else { 'list' }
+    $arg = if ($Pos.Count -gt 1) { $Pos[1] } else { $null }
+    switch ($sub) {
+        'list' {
+            $cur = Get-CurrentEngine
+            Write-Host "Engine in use: $(if ($cur) { $cur } else { "none managed here; using $Exe" })"
+            Write-Host "Installed ($EngineDir):"
+            foreach ($t in Get-Installed) { "  {0} {1,-24} {2}" -f $(if ($t -eq $cur) { '*' } else { ' ' }), $t, (Format-Size (Get-FolderSize (Join-Path $EngineDir $t))) }
+            $rels = Get-Releases
+            $st = $rels | Where-Object { -not $_.prerelease -and -not $_.draft } | Select-Object -First 1
+            $ni = $rels | Where-Object { $_.tag_name -like 'nightly-*' } | Select-Object -First 1
+            Write-Host "Available: stable = $($st.tag_name), nightly = $($ni.tag_name)"
+        }
+        'install' { if (-not $arg) { Fail "Usage: engine install <stable|nightly|TAG>" }; Install-Engine $arg }
+        'use'     {
+            if (-not $arg) { Fail "Usage: engine use <TAG|stable|nightly>" }
+            if ($arg -in 'stable', 'nightly') { $arg = (Find-Release $arg).tag_name -replace '^nightly-', '' }
+            Use-Engine $arg
+        }
+        'remove'  {
+            if (-not $arg) { Fail "Usage: engine remove <TAG>" }
+            if ($arg -eq (Get-CurrentEngine)) { Fail "Engine $arg is in use. Switch first: engine use <other>" }
+            $p = Join-Path $EngineDir $arg
+            if (-not (Test-Path -LiteralPath $p)) { Fail "Engine $arg is not installed." }
+            Remove-Item -LiteralPath $p -Recurse -Force; Write-Host "Removed engine $arg."
+        }
+        default { Fail "Unknown engine command '$sub'. Use: list, install, use, remove." }
+    }
+}
+
+function Do-Clean {
+    [long]$freed = 0
+    $cache = Join-Path $EngineDir '_cache'
+    if (Test-Path -LiteralPath $cache) { $freed += Get-FolderSize $cache; Remove-Item -LiteralPath $cache -Recurse -Force; Write-Host "Removed download cache." }
+    Get-ChildItem -LiteralPath $EngineDir -Directory -Filter '_tmp-*' -ErrorAction SilentlyContinue | ForEach-Object { $freed += Get-FolderSize $_.FullName; Remove-Item -LiteralPath $_.FullName -Recurse -Force }
+    if ($OldEngines) {
+        $cur = Get-CurrentEngine
+        foreach ($t in Get-Installed) { if ($t -ne $cur) { $p = Join-Path $EngineDir $t; $freed += Get-FolderSize $p; Remove-Item -LiteralPath $p -Recurse -Force; Write-Host "Removed engine $t." } }
+    }
+    if ($Logs) {
+        $toml = Get-VmToml
+        if ($toml) {
+            Get-ChildItem -LiteralPath (Join-Path (Split-Path $toml) 'logs') -Filter 'qemu.*.log' -ErrorAction SilentlyContinue | ForEach-Object { $freed += $_.Length; Remove-Item -LiteralPath $_.FullName -Force }
+            Write-Host "Removed old (rotated) QEMU logs."
+        }
+    }
+    if ($Installers) { Invoke-Ctl downloads delete @Installers }
+    Write-Host ("Freed {0}." -f (Format-Size $freed))
+    if (-not $Installers) { Write-Host "macOS installer downloads (delete with -Installers NAME):"; & $Exe downloads }
+}
+
 switch ($Command) {
+    'engine' { Do-Engine }
+    'clean'  { Do-Clean }
     'start'  { Do-Start }
     'stop'   { Do-Stop }
     'status' { Do-Status }

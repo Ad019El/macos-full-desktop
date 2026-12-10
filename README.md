@@ -23,6 +23,10 @@ CPUs (P-cores + E-cores) noticeably reduces stutter.
 - Waits for the QEMU process to appear (no fixed sleep), then pins it to the
   performance cores and sets its priority. Skipped on non-hybrid CPUs or with `-NoPin`.
 - `stop` and `status` commands; `cores` shows what was detected.
+- `engine`: install and switch between reims-vgpu's **latest stable** and **nightly**
+  builds (or any release tag). It checks each download against the release's SHA256SUMS.
+- `clean`: removes the download cache, and if you ask, old engines, old logs and macOS installer
+  downloads.
 
 ## Requirements
 
@@ -36,7 +40,8 @@ CPUs (P-cores + E-cores) noticeably reduces stutter.
 **Linux**
 - KVM (`/dev/kvm`) and a macOS VM made with reims-ctl (WSM is Windows-only, so pass
   `--vm NAME` for your VM's name).
-- `reims-ctl` on `PATH` (or `--reims-ctl PATH`), bash, and `taskset` (util-linux) for pinning.
+- `reims-ctl` on `PATH`, `--reims-ctl PATH`, or installed with `engine install`. Also bash, `curl`,
+  `sha256sum` and `tar`, plus `taskset` (util-linux) for pinning.
 
 ## Install
 
@@ -59,6 +64,42 @@ No installer. On Windows run `macos-desktop.cmd` (or the `.ps1`). On Linux:
 .\macos-desktop.cmd cores                    # show detected core types
 ```
 
+### Switching engines (stable / nightly)
+
+```powershell
+.\macos-desktop.cmd engine list               # in use, installed, and newest stable/nightly
+.\macos-desktop.cmd engine install stable     # download, verify, install, switch
+.\macos-desktop.cmd engine install nightly
+.\macos-desktop.cmd engine use 2026-12-07.abc5591   # switch back to one already installed
+.\macos-desktop.cmd engine remove 2026-12-09.e32ef4a
+```
+
+- Builds go in `%LOCALAPPDATA%\macos-full-desktop\engines` (Linux:
+  `~/.local/share/macos-full-desktop/engines`). Change it with `-EngineDir` or `MFD_ENGINE_DIR`.
+- Switching needs the VM stopped. It backs up the VM's `opencore.qcow2`, then runs
+  `reims-ctl update-opencore` so the macOS drivers match the engine. The Mac's identity
+  stays the same.
+- Once you install an engine here, the tool uses it over WSM's own reims-ctl. `-ReimsCtl` still
+  overrides it.
+- Nightly builds are pre-releases, and upstream deletes them after 7 days. They can break things
+  (e.g. one nightly crashed an Intel iGPU that the stable build ran fine). Keep a stable
+  build installed so you can switch back.
+- The Linux builds are made on Ubuntu 26.04 and need its libraries (see `THIRD-PARTY.txt` in the
+  build). Upstream's supported install is still building from source.
+
+### Cleaning up disk space
+
+```powershell
+.\macos-desktop.cmd clean                  # download cache + half-finished installs, lists macOS installers
+.\macos-desktop.cmd clean --old-engines    # also every engine except the one in use
+.\macos-desktop.cmd clean --logs           # also rotated QEMU logs (qemu.1.log ...)
+.\macos-desktop.cmd clean --installers NAME   # delete a macOS installer download (asks first)
+```
+
+`clean` never touches your VM disk (`disk.qcow2`), firmware or settings.
+
+### Linux
+
 Linux uses the same commands: `./macos-desktop.sh start --full-desktop --vm myvm`.
 On Linux, `--cpus 0-7` sets your own CPU list and `--nice N` sets the priority
 (negative values need root; otherwise it's skipped with a warning).
@@ -75,6 +116,9 @@ Options (PowerShell `-Name` or `--name` style):
 | `-AffinityMask` / `--affinity` | Use your own mask, e.g. `0xFF` |
 | `-Priority` / `--priority` | `Normal`, `AboveNormal` (default), `High` |
 | `-WaitTimeout` / `--wait-timeout` | Seconds to wait for QEMU (default 180) |
+| `-EngineDir` / `--engine-dir` | Where engine builds are kept |
+| `-KeepZip` / `--keep-zip` | Keep the downloaded archive after installing |
+| `-OldEngines`, `-Logs`, `-Installers` | What `clean` also removes |
 
 On Windows, when no flag or environment variable is given, it uses WSM's folders if
 they exist, and otherwise leaves reims-ctl on its own defaults:
