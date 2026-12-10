@@ -12,8 +12,11 @@ CPUs (P-cores + E-cores) noticeably reduces stutter.
 > **This project only adds the wrapper.** The VM, the virtual GPU and all the hard work
 > belong to WSM and reims-vgpu. See [Credits](#credits).
 
-![screenshot](docs/screenshot.png)
-<!-- TODO: add a screenshot at docs/screenshot.png -->
+![The full macOS desktop in one window on Windows](docs/desktop.png)
+
+| GPU-accelerated WebGL at 60 fps | About This Mac (NVIDIA GPU passed through reims-vgpu) |
+|---|---|
+| ![WebGL aquarium at 60 fps in Safari](docs/webgl.png) | ![About This Mac](docs/about.png) |
 
 ## What it does
 
@@ -183,6 +186,7 @@ separate program.
 - This repository contains **no Apple software**: no macOS images, firmware, keys or
   installers.
 - You are responsible for how you use it.
+- The screenshots show Apple's macOS interface. They're here only to show what the tool does.
 - Not affiliated with or endorsed by Apple Inc., WSM or reims-vgpu. macOS is a trademark
   of Apple Inc.
 
