@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: reims-vgpu issues (VM, GPU, graphics, audio)
+    url: https://github.com/steelbrain/reims-vgpu/issues
+    about: Problems inside the VM belong upstream.
+  - name: WSM issues
+    url: https://github.com/mxhm11cr/WSM/issues
+    about: Problems with WSM itself.

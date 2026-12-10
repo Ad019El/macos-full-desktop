@@ -1,0 +1,26 @@
+name: lint
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  powershell:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse and analyze
+        shell: pwsh
+        run: |
+          $errs = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD/macos-desktop.ps1", [ref]$null, [ref]$errs) | Out-Null
+          if ($errs) { $errs; exit 1 }
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+          $r = Invoke-ScriptAnalyzer -Path macos-desktop.ps1 -Severity Error
+          if ($r) { $r; exit 1 }
+          ./macos-desktop.ps1 cores
+  shell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash -n macos-desktop.sh
+      - run: shellcheck -S error macos-desktop.sh
+      - run: bash macos-desktop.sh cores
