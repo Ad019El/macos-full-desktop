@@ -96,7 +96,7 @@ function Get-CurrentEngine {
     return $null
 }
 
-function Resolve-ReimsCtl {
+function Resolve-ReimsCtl([switch]$Optional) {
     $candidates = @()
     if ($ReimsCtl)          { $candidates += $ReimsCtl }
     if ($env:REIMS_CTL_EXE) { $candidates += $env:REIMS_CTL_EXE }
@@ -106,6 +106,7 @@ function Resolve-ReimsCtl {
     if ($cmd)               { $candidates += $cmd.Source }
     $candidates += (Join-Path $env:LOCALAPPDATA 'Programs\WSM\cache\cargo\bin\reims-ctl.exe')
     foreach ($c in $candidates) { if ($c -and (Test-Path -LiteralPath $c)) { return (Resolve-Path -LiteralPath $c).Path } }
+    if ($Optional) { return $null }
     Fail ("reims-ctl.exe not found. Pass -ReimsCtl <path>, set REIMS_CTL_EXE, or put it on PATH.`n" +
           "  Get it from a reims-vgpu release: https://github.com/steelbrain/reims-vgpu/releases")
 }
@@ -122,13 +123,14 @@ function Resolve-Dir([string]$given, [string]$envValue, [string]$default, [strin
     return $null
 }
 
-$Exe = Resolve-ReimsCtl
+$Exe = if ($Command -in 'cores', 'help', 'engine', 'clean') { Resolve-ReimsCtl -Optional } else { Resolve-ReimsCtl }
 $cfg  = Resolve-Dir $ConfigDir $env:REIMS_CTL_CONFIG_DIR (Join-Path $WsmRuntime 'config\reims-ctl') '-ConfigDir'
 $data = Resolve-Dir $DataDir   $env:REIMS_CTL_DATA_DIR   (Join-Path $WsmRuntime 'reims-ctl')        '-DataDir'
 if ($cfg)  { $env:REIMS_CTL_CONFIG_DIR = $cfg }
 if ($data) { $env:REIMS_CTL_DATA_DIR = $data }
 
 function Get-VmToml {
+    if (-not $Exe) { return $null }
     $dir = (& $Exe list 2>$null | Select-String -Pattern "^\s*$([regex]::Escape($Vm))\s+\S+\s+\S+\s+\S+\s+\S+\s+(.+)$")
     if ($dir) {
         $p = $dir.Matches[0].Groups[1].Value.Trim() -replace '^~', $HOME
@@ -309,10 +311,10 @@ function Backup-OpenCore {
 
 function Use-Engine([string]$tag) {
     if (-not (Test-Path -LiteralPath (Join-Path $EngineDir "$tag\bin\reims-ctl.exe"))) { Fail "Engine '$tag' is not installed. Run: .\macos-desktop.ps1 engine install $tag" }
+    $script:Exe = Join-Path $EngineDir "$tag\bin\reims-ctl.exe"
     if (Test-Running) { Fail "Stop the VM before switching engines: .\macos-desktop.ps1 stop" }
     Backup-OpenCore
     Set-Content -LiteralPath $CurrentFile -Value $tag
-    $script:Exe = Join-Path $EngineDir "$tag\bin\reims-ctl.exe"
     Write-Host "Now using engine $tag."
     Write-Host "Updating the VM's OpenCore image to this engine's drivers (same Mac identity)..."
     & $Exe update-opencore $Vm
@@ -404,9 +406,10 @@ function Do-Clean {
             Write-Host "Removed old (rotated) QEMU logs."
         }
     }
+    if ($Installers -and -not $Exe) { Fail "reims-ctl not found: can't delete installer downloads." }
     if ($Installers) { Invoke-Ctl downloads delete @Installers }
     Write-Host ("Freed {0}." -f (Format-Size $freed))
-    if (-not $Installers) { Write-Host "macOS installer downloads (delete with -Installers NAME):"; & $Exe downloads }
+    if (-not $Installers -and $Exe) { Write-Host "macOS installer downloads (delete with -Installers NAME):"; & $Exe downloads }
 }
 
 switch ($Command) {
