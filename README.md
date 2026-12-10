@@ -4,7 +4,8 @@ A small PowerShell wrapper that starts a [WSM](https://github.com/mxhm11cr/WSM) 
 [reims-vgpu](https://github.com/steelbrain/reims-vgpu) macOS VM on Windows with the
 **whole macOS desktop in one window**, instead of WSM's one-window-per-app mode.
 
-Works on **Windows** (`macos-desktop.ps1` / `.cmd`) and **Linux** (`macos-desktop.sh`).
+Made for **Windows** (`macos-desktop.ps1` / `.cmd`). A **Linux** version (`macos-desktop.sh`) is
+included but **not tested on Linux yet**. See [Status](#status).
 
 It also (optionally) pins QEMU to your CPU's performance cores, which on Intel hybrid
 CPUs (P-cores + E-cores) noticeably reduces stutter.
@@ -31,6 +32,23 @@ CPUs (P-cores + E-cores) noticeably reduces stutter.
 - `clean`: removes the download cache, and if you ask, old engines, old logs and macOS installer
   downloads.
 
+## Status
+
+What has actually been run, and where:
+
+| | Windows 11, Intel Core Ultra (hybrid), NVIDIA | Linux |
+|---|---|---|
+| Full desktop in one window (`REIMS_VGPU_WINDOW=1`) | ✅ used daily (set by hand, before this script) | untested |
+| Performance-core detection (`cores`) | ✅ | untested |
+| `status`, error messages | ✅ | untested |
+| `engine list`, `engine install` (download + SHA256 + unpack) | ✅ | `engine list` only |
+| `clean`, `clean --dry-run` | ✅ on test folders | ✅ on test folders (bash on Windows) |
+| `start`, `stop`, pinning after start | ⚠️ not yet run through this script | untested |
+| `engine use` / switching on a real VM (`update-opencore`) | ⚠️ not yet run | untested |
+| AMD CPUs, PowerShell 7 | untested | untested |
+
+Reports from other machines are very welcome. Please open an issue.
+
 ## Requirements
 
 **Windows**
@@ -40,7 +58,7 @@ CPUs (P-cores + E-cores) noticeably reduces stutter.
   (or the one WSM installs).
 - Windows PowerShell 5.1 or PowerShell 7.
 
-**Linux**
+**Linux** (untested)
 - KVM (`/dev/kvm`) and a macOS VM made with reims-ctl (WSM is Windows-only, so pass
   `--vm NAME` for your VM's name).
 - `reims-ctl` on `PATH`, `--reims-ctl PATH`, or installed with `engine install`. Also bash, `curl`,
@@ -93,15 +111,18 @@ No installer. On Windows run `macos-desktop.cmd` (or the `.ps1`). On Linux:
 ### Cleaning up disk space
 
 ```powershell
+.\macos-desktop.cmd clean --dry-run        # only show what would be removed (try this first)
 .\macos-desktop.cmd clean                  # download cache + half-finished installs, lists macOS installers
 .\macos-desktop.cmd clean --old-engines    # also every engine except the one in use
 .\macos-desktop.cmd clean --logs           # also rotated QEMU logs (qemu.1.log ...)
 .\macos-desktop.cmd clean --installers NAME   # delete a macOS installer download (asks first)
 ```
 
-`clean` never touches your VM disk (`disk.qcow2`), firmware or settings.
+`clean` never touches your VM disk (`disk.qcow2`), firmware or settings. It only removes files in
+its own engine folder, rotated `qemu.N.log` files, and installers that you name. It keeps the
+engine in use and doesn't remove any engines if none is selected. Run it with `--dry-run` first.
 
-### Linux
+### Linux (untested)
 
 Linux uses the same commands: `./macos-desktop.sh start --full-desktop --vm myvm`.
 On Linux, `--cpus 0-7` sets your own CPU list and `--nice N` sets the priority

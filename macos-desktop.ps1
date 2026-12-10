@@ -44,7 +44,8 @@ param(
     [switch]$OldEngines,            # clean: also remove engines other than the current one
     [switch]$Logs,                  # clean: also remove rotated QEMU logs
     [string[]]$Installers,          # clean: macOS installer downloads to delete (names from reims-ctl downloads)
-    [switch]$KeepZip,               # engine install: keep the downloaded archive
+    [switch]$KeepZip,
+    [switch]$DryRun,                # clean: only show what would be removed               # engine install: keep the downloaded archive
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$Rest
 )
@@ -76,6 +77,7 @@ for ($i = 0; $i -lt $Rest.Count; $i++) {
         '--logs'         { $Logs = $true }
         '--installers'   { $Installers = @($Rest[++$i] -split ',') }
         '--keep-zip'     { $KeepZip = $true }
+        '--dry-run'      { $DryRun = $true }
         { $_ -notlike '-*' } { $Pos += $Rest[$i] }
         default          { Fail "Unknown option '$($Rest[$i])'. Run '.\macos-desktop.ps1 help'." }
     }
@@ -390,25 +392,40 @@ function Do-Engine {
     }
 }
 
+function Remove-ForClean([string]$path, [string]$label) {
+    if (-not (Test-Path -LiteralPath $path)) { return [long]0 }
+    $item = Get-Item -LiteralPath $path -Force
+    $size = if ($item.PSIsContainer) { Get-FolderSize $path } else { [long]$item.Length }
+    if ($DryRun) { Write-Host ("would remove {0} ({1}): {2}" -f $label, (Format-Size $size), $path) }
+    else { Remove-Item -LiteralPath $path -Recurse -Force; Write-Host ("removed {0} ({1})" -f $label, (Format-Size $size)) }
+    return $size
+}
+
 function Do-Clean {
     [long]$freed = 0
-    $cache = Join-Path $EngineDir '_cache'
-    if (Test-Path -LiteralPath $cache) { $freed += Get-FolderSize $cache; Remove-Item -LiteralPath $cache -Recurse -Force; Write-Host "Removed download cache." }
-    Get-ChildItem -LiteralPath $EngineDir -Directory -Filter '_tmp-*' -ErrorAction SilentlyContinue | ForEach-Object { $freed += Get-FolderSize $_.FullName; Remove-Item -LiteralPath $_.FullName -Recurse -Force }
-    if ($OldEngines) {
-        $cur = Get-CurrentEngine
-        foreach ($t in Get-Installed) { if ($t -ne $cur) { $p = Join-Path $EngineDir $t; $freed += Get-FolderSize $p; Remove-Item -LiteralPath $p -Recurse -Force; Write-Host "Removed engine $t." } }
+    if (Test-Path -LiteralPath $EngineDir) {
+        $freed += Remove-ForClean (Join-Path $EngineDir '_cache') 'download cache'
+        Get-ChildItem -LiteralPath $EngineDir -Directory -Filter '_tmp-*' | ForEach-Object { $freed += Remove-ForClean $_.FullName 'unfinished install' }
+        if ($OldEngines) {
+            $cur = Get-CurrentEngine
+            if (-not $cur) { Write-Host "No engine is selected here: not removing any engines." }
+            else { foreach ($t in Get-Installed) { if ($t -ne $cur) { $freed += Remove-ForClean (Join-Path $EngineDir $t) "engine $t" } } }
+        }
     }
     if ($Logs) {
         $toml = Get-VmToml
         if ($toml) {
-            Get-ChildItem -LiteralPath (Join-Path (Split-Path $toml) 'logs') -Filter 'qemu.*.log' -ErrorAction SilentlyContinue | ForEach-Object { $freed += $_.Length; Remove-Item -LiteralPath $_.FullName -Force }
-            Write-Host "Removed old (rotated) QEMU logs."
-        }
+            # Only rotated logs (qemu.1.log ...); the live qemu.log and other logs stay.
+            Get-ChildItem -LiteralPath (Join-Path (Split-Path $toml) 'logs') -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -match '^qemu\.\d+\.log$' } |
+                ForEach-Object { $freed += Remove-ForClean $_.FullName "log $($_.Name)" }
+        } else { Write-Host "VM '$Vm' not found: no logs removed." }
     }
-    if ($Installers -and -not $Exe) { Fail "reims-ctl not found: can't delete installer downloads." }
-    if ($Installers) { Invoke-Ctl downloads delete @Installers }
-    Write-Host ("Freed {0}." -f (Format-Size $freed))
+    if ($Installers) {
+        if (-not $Exe) { Fail "reims-ctl not found: can't delete installer downloads." }
+        if ($DryRun) { Write-Host "would ask reims-ctl to delete: $($Installers -join ', ')" } else { Invoke-Ctl downloads delete @Installers }
+    }
+    Write-Host ("{0} {1}." -f $(if ($DryRun) { 'Would free' } else { 'Freed' }), (Format-Size $freed))
     if (-not $Installers -and $Exe) { Write-Host "macOS installer downloads (delete with -Installers NAME):"; & $Exe downloads }
 }
 

@@ -7,7 +7,7 @@ set -euo pipefail
 VM="wsm-default"; FULL=0; PIN=1; FORCE=0; MASK=""; NICE=-5; WAIT=180
 REIMS_CTL="${REIMS_CTL_EXE:-}"
 ENGINE_DIR="${MFD_ENGINE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/macos-full-desktop/engines}"
-OLD_ENGINES=0; LOGS=0; INSTALLERS=""; KEEP_ZIP=0; POS=()
+OLD_ENGINES=0; LOGS=0; DRY=0; INSTALLERS=""; KEEP_ZIP=0; POS=()
 REPO="steelbrain/reims-vgpu"
 
 die()  { echo "error: $*" >&2; exit 1; }
@@ -40,6 +40,7 @@ Cleaning:
   clean --old-engines              also remove builds other than the one in use
   clean --logs                     also remove rotated QEMU logs
   clean --installers NAME[,NAME]   delete macOS installer downloads (names: reims-ctl downloads)
+  clean --dry-run                  only show what would be removed
 U
 }
 
@@ -61,6 +62,7 @@ while [ $# -gt 0 ]; do
     --logs) LOGS=1 ;;
     --installers) INSTALLERS="${2:?}"; shift ;;
     --keep-zip) KEEP_ZIP=1 ;;
+    --dry-run) DRY=1 ;;
     -h|--help) usage; exit 0 ;;
     -*) die "unknown option '$1' (see --help)" ;;
     *) POS+=("$1") ;;
@@ -210,20 +212,33 @@ case "$CMD" in
       *) die "unknown engine command '$sub' (list, install, use, remove)" ;;
     esac ;;
   clean)
-    [ -d "$ENGINE_DIR/_cache" ] && { echo "Removing download cache ($(dir_size "$ENGINE_DIR/_cache"))."; rm -rf -- "${ENGINE_DIR:?}/_cache"; }
-    for d in "$ENGINE_DIR"/_tmp-*; do [ -e "$d" ] && rm -rf -- "$d"; done
-    if [ "$OLD_ENGINES" -eq 1 ]; then
-      cur="$(current_engine)"
-      for d in "$ENGINE_DIR"/*/; do
-        t="$(basename "$d")"; case "$t" in _*|'*') continue ;; esac
-        [ "$t" = "$cur" ] && continue
-        echo "Removing engine $t ($(dir_size "$d"))."; rm -rf -- "$d"
-      done
+    rmc() { # path label
+      [ -e "$1" ] || return 0
+      if [ "$DRY" -eq 1 ]; then echo "would remove $2 ($(dir_size "$1")): $1"
+      else echo "removing $2 ($(dir_size "$1"))"; rm -rf -- "$1"; fi
+    }
+    if [ -d "$ENGINE_DIR" ]; then
+      rmc "$ENGINE_DIR/_cache" "download cache"
+      for d in "$ENGINE_DIR"/_tmp-*; do rmc "$d" "unfinished install"; done
+      if [ "$OLD_ENGINES" -eq 1 ]; then
+        cur="$(current_engine)"
+        if [ -z "$cur" ]; then echo "No engine is selected here: not removing any engines."
+        else
+          for d in "$ENGINE_DIR"/*/; do
+            t="$(basename "$d")"; case "$t" in _*|'*') continue ;; esac
+            [ "$t" = "$cur" ] || rmc "${d%/}" "engine $t"
+          done
+        fi
+      fi
     fi
     if [ "$LOGS" -eq 1 ] && [ -n "$REIMS_CTL" ]; then
-      d="$(vm_dir)"; [ -n "$d" ] && rm -f -- "$d"/logs/qemu.[0-9]*.log && echo "Removed rotated QEMU logs."
+      d="$(vm_dir)"
+      if [ -n "$d" ]; then for f in "$d"/logs/qemu.[0-9]*.log; do rmc "$f" "log $(basename "$f")"; done
+      else echo "VM '$VM' not found: no logs removed."; fi
     fi
-    if [ -n "$INSTALLERS" ]; then IFS=',' read -r -a names <<<"$INSTALLERS"; ctl downloads delete "${names[@]}"
+    if [ -n "$INSTALLERS" ]; then
+      IFS=',' read -r -a names <<<"$INSTALLERS"
+      if [ "$DRY" -eq 1 ]; then echo "would ask reims-ctl to delete: ${names[*]}"; else ctl downloads delete "${names[@]}"; fi
     elif [ -n "$REIMS_CTL" ]; then echo "macOS installer downloads (delete with --installers NAME):"; "$REIMS_CTL" downloads; fi ;;
   start)
     ! is_running || die "VM '$VM' already runs. Stop it first: $0 stop"
