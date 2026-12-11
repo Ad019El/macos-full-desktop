@@ -1,68 +1,56 @@
 # macos-full-desktop
 
-A small PowerShell wrapper that starts a [WSM](https://github.com/mxhm11cr/WSM) /
-[reims-vgpu](https://github.com/steelbrain/reims-vgpu) macOS VM on Windows with the
-**whole macOS desktop in one window**, instead of WSM's one-window-per-app mode.
-
-Made for **Windows** (`macos-desktop.ps1` / `.cmd`). A **Linux** version (`macos-desktop.sh`) is
-included but **not tested on Linux yet**. See [Status](#status).
-
-It also (optionally) pins QEMU to your CPU's performance cores, which on Intel hybrid
-CPUs (P-cores + E-cores) noticeably reduces stutter.
-
-> **This project only adds the wrapper.** The VM, the virtual GPU and all the hard work
-> belong to WSM and reims-vgpu. See [Credits](#credits).
+A toolbox for running macOS in a VM on **Windows** and **Linux**, built on
+[reims-vgpu](https://github.com/steelbrain/reims-vgpu) (its `reims-ctl`, QEMU build and virtual GPU).
+It takes you from "can my PC do this?" to a desktop shortcut that starts macOS, and you don't
+need [WSM](https://github.com/mxhm11cr/WSM). It also works with VMs WSM made.
 
 ![The full macOS desktop in one window on Windows](docs/desktop.png)
 
-| GPU-accelerated WebGL at 60 fps | About This Mac (NVIDIA GPU passed through reims-vgpu) |
+| GPU-accelerated WebGL at 60 fps | About This Mac (NVIDIA GPU through reims-vgpu) |
 |---|---|
 | ![WebGL aquarium at 60 fps in Safari](docs/webgl.png) | ![About This Mac](docs/about.png) |
 
-## What it does
+## What's reims-ctl's and what this adds
 
-- Finds `reims-ctl.exe` and WSM's VM folders automatically (flags override them).
-- `start --full-desktop`: backs up `vm.toml`, sets `REIMS_VGPU_WINDOW=1` with
-  `reims-ctl set`, and starts the VM.
-- Waits for the QEMU process to appear (no fixed sleep), then pins it to the
-  performance cores and sets its priority. Skipped on non-hybrid CPUs or with `-NoPin`.
-- `stop` and `status` commands; `cores` shows what was detected.
-- `engine`: install and switch between reims-vgpu's **latest stable** and **nightly**
-  builds (or any release tag). It checks each download against the release's SHA256SUMS.
-- `clean`: removes the download cache, and if you ask, old engines, old logs and macOS installer
-  downloads.
+`reims-ctl` does the real work: it downloads macOS from Apple, builds the OpenCore boot image
+and runs QEMU with the virtual GPU. Started on its own, it shows the **whole macOS desktop in one
+window**. WSM switches that window off (`REIMS_VGPU_WINDOW=0`) to show Mac apps one by one, and
+this tool switches it back on for WSM's VMs.
 
-## Status
+On top of `reims-ctl`, this toolbox adds:
 
-What has actually been run, and where:
+- **`check`**: tests the PC before anything is downloaded. It looks at the hypervisor (WHPX or KVM),
+  the CPU (AVX2 included), RAM, free disk, Vulkan GPUs, battery and whether WSM is running.
+- **`create`**: picks sensible sizes from your hardware (performance cores, half the RAM). It
+  installs a reims-vgpu build if you have none, creates the VM and boots the macOS installer,
+  with the installation steps printed for you.
+- **`finish`**: once macOS is installed, it removes the installer and turns the network back on
+  after an offline install. It also makes a **desktop shortcut**, a **Start-menu / app-menu entry**
+  and a **`start-NAME` command**.
+- **`start`**: full desktop, then **pins QEMU to the performance cores** of Intel hybrid CPUs,
+  which noticeably reduces stutter. It waits for QEMU rather than sleeping a fixed time.
+- **`engine`**: switches between reims-vgpu's **latest stable** and **nightly** builds,
+  verifies each download against the release's SHA256SUMS, and backs up OpenCore on every switch.
+- **`clean`**: removes downloads, old builds and old logs, with `--dry-run`.
+- `stop`, `status`, `list`, `delete`, `cores`.
 
-| | Windows 11, Intel Core Ultra (hybrid), NVIDIA | Linux |
-|---|---|---|
-| Full desktop in one window (`REIMS_VGPU_WINDOW=1`) | ✅ used daily (set by hand, before this script) | untested |
-| Performance-core detection (`cores`) | ✅ | untested |
-| `status`, error messages | ✅ | untested |
-| `engine list`, `engine install` (download + SHA256 + unpack) | ✅ | `engine list` only |
-| `clean`, `clean --dry-run` | ✅ on test folders | ✅ on test folders (bash on Windows) |
-| `start`, `stop`, pinning after start | ⚠️ not yet run through this script | untested |
-| `engine use` / switching on a real VM (`update-opencore`) | ⚠️ not yet run | untested |
-| AMD CPUs, PowerShell 7 | untested | untested |
-
-Reports from other machines are very welcome. Please open an issue.
+> The VM, the virtual GPU and all the hard work belong to reims-vgpu (and WSM, for
+> its VMs). See [Credits](#credits).
 
 ## Requirements
 
 **Windows**
-- Windows 10/11 x64 with **Windows Hypervisor Platform** turned on.
-- A macOS VM set up with WSM (default VM name `wsm-default`), or with reims-ctl directly.
-- `reims-ctl.exe` from a [reims-vgpu release](https://github.com/steelbrain/reims-vgpu/releases)
-  (or the one WSM installs).
-- Windows PowerShell 5.1 or PowerShell 7.
+- Windows 10 2004 or later / Windows 11, x64, with **Windows Hypervisor Platform** turned on
+  (`check` tells you how).
+- A CPU with virtualization turned on, AVX2 for macOS 13 and later, 8 GB RAM (16 GB+
+  recommended), about 50 GB free disk, and a GPU driver with Vulkan.
+- Windows PowerShell 5.1 or PowerShell 7. Nothing else: `create` downloads reims-vgpu for you.
 
-**Linux** (untested)
-- KVM (`/dev/kvm`) and a macOS VM made with reims-ctl (WSM is Windows-only, so pass
-  `--vm NAME` for your VM's name).
-- `reims-ctl` on `PATH`, `--reims-ctl PATH`, or installed with `engine install`. Also bash, `curl`,
-  `sha256sum` and `tar`, plus `taskset` (util-linux) for pinning.
+**Linux**
+- x86-64 with KVM (`/dev/kvm`, with your user in the `kvm` group), and a Vulkan driver.
+- bash, `curl`, `sha256sum`, `tar`, and `taskset` (util-linux) for pinning.
+- The reims-vgpu Linux builds are made on Ubuntu 26.04 (see their `THIRD-PARTY.txt`).
 
 ## Install
 
@@ -74,7 +62,42 @@ cd macos-full-desktop
 No installer. On Windows run `macos-desktop.cmd` (or the `.ps1`). On Linux:
 `chmod +x macos-desktop.sh`. Paths with spaces are fine.
 
-## Usage
+## Quick start: a new macOS VM
+
+```powershell
+.\macos-desktop.cmd check                    # can this PC run it?
+.\macos-desktop.cmd create mymac             # latest macOS, sizes picked for you
+#   -> follow the steps it prints in the macOS window (Disk Utility, then Install)
+.\macos-desktop.cmd finish mymac             # after you reach the macOS desktop
+```
+
+After `finish`, start it from the **desktop shortcut "macOS (mymac)"**, the Start menu
+(**macOS VMs**), or `start-mymac` in a new terminal. On Linux it's the same with
+`./macos-desktop.sh`. It makes an app-menu entry, a desktop shortcut and `~/.local/bin/start-mymac`.
+
+`create` options:
+
+| Option | Meaning |
+|---|---|
+| `-MacOS` / `--macos` | `tahoe`, `sequoia`, `26`, ... or `latest` (default) |
+| `-DiskSize` / `--disk-size` | Disk size, default `128G` (it only uses what macOS fills) |
+| `-Cpus` / `--cpus` | vCPUs (default: performance cores, or half the threads) |
+| `-Memory` / `--memory` | RAM, e.g. `12G` (default: half your RAM, 4G to 16G) |
+| `-Offline` / `--offline` | Full offline installer (13–20 GB) instead of the ~1 GB recovery image. The network stays off until `finish` |
+| `-Gpu` / `--gpu` | GPU number or name from `reims-ctl gpus` |
+| `-Resolution` / `--resolution` | Window size, e.g. `1600x900` |
+| `-Lang` / `--lang` | Installer language, e.g. `en-US:0` |
+| `-VmDir` / `--vm-dir` | Parent folder for the VM |
+| `-SkipCheck`, `-NoStart` | Don't stop on failed checks / create without starting |
+
+`finish` takes `-NoShortcut` (command only) and `-NoPath` (don't add the command folder to PATH).
+`delete NAME` removes a VM, its disk and its launchers. It asks you to type the name first, unless
+you pass `-Force`.
+
+macOS is downloaded by `reims-ctl` **directly from Apple's servers**. This repository contains no
+Apple software.
+
+## Running an existing VM
 
 ```powershell
 .\macos-desktop.cmd start --full-desktop     # full desktop + pin to P-cores
@@ -84,6 +107,9 @@ No installer. On Windows run `macos-desktop.cmd` (or the `.ps1`). On Linux:
 .\macos-desktop.cmd stop --force             # power off now
 .\macos-desktop.cmd cores                    # show detected core types
 ```
+
+These act on `wsm-default` (WSM's VM) unless you pass `-Vm NAME` / `--vm NAME`. The shortcuts and
+`start-NAME` commands made by `finish` already include the name.
 
 ### Switching engines (stable / nightly)
 
@@ -122,10 +148,10 @@ No installer. On Windows run `macos-desktop.cmd` (or the `.ps1`). On Linux:
 its own engine folder, rotated `qemu.N.log` files, and installers that you name. It keeps the
 engine in use and doesn't remove any engines if none is selected. Run it with `--dry-run` first.
 
-### Linux (untested)
+### Linux
 
 Linux uses the same commands: `./macos-desktop.sh start --full-desktop --vm myvm`.
-On Linux, `--cpus 0-7` sets your own CPU list and `--nice N` sets the priority
+On Linux, `--pin-cpus 0-7` sets your own CPU list and `--nice N` sets the priority
 (negative values need root; otherwise it's skipped with a warning).
 
 Options (PowerShell `-Name` or `--name` style):
@@ -181,7 +207,7 @@ results may differ.
 - **"already runs".** Run `stop` first, or `status` to see it.
 - **Stutter / low FPS.** Make sure Windows isn't in a battery-saver or low-power profile.
   Keep pinning on. On Windows (WHPX) the frame rate is lower than on Linux/KVM; see
-  reims-vgpu's issue tracker. This wrapper can't fix that.
+  reims-vgpu's issue tracker. This tool can't fix that.
 - **GPU crashes (device lost).** Try a different GPU: `reims-ctl gpus`, then
   `reims-ctl set wsm-default --gpu N`.
 - **Script blocked.** Use `macos-desktop.cmd`, which runs with `-ExecutionPolicy Bypass`,
@@ -190,15 +216,16 @@ results may differ.
 
 ## Credits
 
-- **[WSM](https://github.com/mxhm11cr/WSM)** by mxhm11cr (Apache-2.0): the Windows
-  runtime that sets up and runs the macOS VM.
 - **[reims-vgpu](https://github.com/steelbrain/reims-vgpu)** by steelbrain
-  (GPL-2.0-or-later OR LGPL-3.0-or-later): the virtual GPU, macOS drivers, the QEMU
-  build and `reims-ctl`.
+  (GPL-2.0-or-later OR LGPL-3.0-or-later): the virtual GPU, the macOS drivers, the QEMU build
+  and `reims-ctl`, which creates and runs the VMs and downloads macOS from Apple.
+- **[WSM](https://github.com/mxhm11cr/WSM)** by mxhm11cr (Apache-2.0): the Windows runtime
+  whose VMs this tool also runs, and whose setup steps showed how a reims-ctl install fits
+  together.
 
-This project only adds the full-desktop wrapper script. All VM and GPU work belongs to
-those projects. It contains none of their code; it only calls `reims-ctl` as a
-separate program.
+This project is a toolbox around `reims-ctl`: checks, sizing, launchers, core pinning, engine
+switching and cleanup. All VM and GPU work belongs to those projects. It contains none of their
+code; it only calls `reims-ctl` as a separate program.
 
 ## Legal
 

@@ -1,12 +1,12 @@
 ---
 name: Bug report
-about: Something in the wrapper doesn't work
+about: Something in the toolbox doesn't work
 labels: bug
 ---
 
 **Before filing:** problems with the VM itself, the GPU, graphics, audio or frame rate usually
 belong to [reims-vgpu](https://github.com/steelbrain/reims-vgpu/issues) or
-[WSM](https://github.com/mxhm11cr/WSM/issues). This repo is only the wrapper script.
+[WSM](https://github.com/mxhm11cr/WSM/issues). This repo is only the toolbox around reims-ctl.
 
 **What happened**
 

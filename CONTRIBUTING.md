@@ -1,8 +1,9 @@
 # Contributing
 
-Thanks for helping! This project is a small wrapper, so changes should stay small and simple.
+Thanks for helping! Changes should stay small and simple.
 
-- **Scope:** starting, stopping and tuning a reims-vgpu VM from the outside. Bugs in the VM,
+- **Scope:** checking the host, creating, launching, tuning and cleaning up reims-vgpu VMs by
+  driving `reims-ctl`. Bugs in the VM,
   GPU, drivers or QEMU belong to [reims-vgpu](https://github.com/steelbrain/reims-vgpu) or
   [WSM](https://github.com/mxhm11cr/WSM).
 - **Both platforms:** if you change `macos-desktop.ps1`, make the matching change in

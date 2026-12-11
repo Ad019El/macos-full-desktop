@@ -1,6 +1,17 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.2.0 (unreleased)
+
+- `check`: tests the PC (hypervisor, CPU and AVX2, RAM, disk, Vulkan GPUs, battery, WSM) before
+  anything is downloaded.
+- `create`: hardware-based sizing, installs a reims-vgpu build if needed, creates the VM (macOS
+  from Apple via reims-ctl) and boots the installer with printed steps.
+- `finish`: removes the installer, turns the network back on after an offline install, and makes a
+  desktop shortcut, a Start-menu / app-menu entry and a `start-NAME` command.
+- `list` and `delete` (asks for the name first; removes launchers too).
+- Linux: the taskset CPU list option is now `--pin-cpus`; `--cpus` is the VM's vCPU count.
+
+## 0.1.0
 
 - First version: `start [--full-desktop]`, `stop`, `status` and `cores` for Windows
   (PowerShell) and Linux (bash).
