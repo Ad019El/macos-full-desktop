@@ -38,6 +38,24 @@ On top of `reims-ctl`, this toolbox adds:
 > The VM, the virtual GPU and all the hard work belong to reims-vgpu (and WSM, for
 > its VMs). See [Credits](#credits).
 
+## Use it with an AI agent
+
+Coding agents (Claude Code, Codex, Cursor, ...) can run this for you. [AGENTS.md](AGENTS.md) has
+the rules they should follow: check first, ask before downloading or deleting, and let you click
+through the macOS installer. Copy this into your agent:
+
+```text
+Set up a macOS VM on this computer with https://github.com/Ad019El/macos-full-desktop
+1. Clone the repo and read AGENTS.md and README.md first. Follow AGENTS.md's rules.
+2. Run the `check` command (macos-desktop.cmd on Windows, macos-desktop.sh on Linux) and show me
+   the result. If anything fails, tell me how to fix it and stop.
+3. Tell me what `create` will download and how much disk it needs, and wait for my yes.
+   Then create a VM named "mymac" with the latest macOS.
+4. Tell me the installer steps to do in the macOS window, and wait until I say I'm on the desktop.
+5. Run `finish mymac` and tell me where the shortcut and the start command are.
+Never delete a VM, force-stop it, or run clean without --dry-run unless I ask.
+```
+
 ## Requirements
 
 **Windows**
