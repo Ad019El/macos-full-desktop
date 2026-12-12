@@ -12,13 +12,21 @@ OLD_ENGINES=0; LOGS=0; DRY=0; INSTALLERS=""; KEEP_ZIP=0; POS=(); VM_GIVEN=0
 MACOS=latest; DISK_SIZE=128G; VCPUS=""; MEMORY=""; OFFLINE=0; GPU=""; RESOLUTION=""; LANG_KBD=""
 VM_DIR=""; SKIP_CHECK=0; NO_START=0; NO_SHORTCUT=0; NO_PATH=0
 REPO="steelbrain/reims-vgpu"
+# One-line install source (curl ... | bash). MFD_SELF_URL points it at a tag or a fork.
+SELF_URL="${MFD_SELF_URL:-https://raw.githubusercontent.com/Ad019El/macos-full-desktop/main/macos-desktop.sh}"
 
 die()  { echo "error: $*" >&2; exit 1; }
 warn() { echo "warning: $*" >&2; }
 
+# This script's own file, when it has one. Piped, ${BASH_SOURCE[0]} is empty and $0 is the shell.
+SELF="$(readlink -f "${BASH_SOURCE[0]:-}" 2>/dev/null || true)"
+[ -n "$SELF" ] && [ -f "$SELF" ] || SELF=""
+case "$(basename "${SELF:-shell}")" in bash|sh|dash|zsh|ksh) SELF="" ;; esac
+ME="${SELF:-macos-desktop}"
+
 usage() {
 cat <<U
-Usage: $0 <command> [options]
+Usage: ${ME:-$0} <command> [options]
 
 Set up a new VM:
   check                 can this machine run a macOS VM? (nothing is downloaded)
@@ -110,8 +118,26 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-case "$CMD" in -h|--help|help) usage; exit 0 ;; esac
+# Piped install: `curl -fsSL <url> | bash` has no script file on disk ($0 is the shell), so save
+# a copy; from then on it runs like any install, and `finish` has a file to copy for the launchers.
+if [ -z "$SELF" ]; then
+  command -v curl >/dev/null || die "curl is needed to install macos-desktop"
+  dest="$HOME/.local/bin/macos-desktop"; tmp="$dest.new.$$"
+  mkdir -p "$HOME/.local/bin"
+  echo "Downloading macos-desktop to $dest ..."
+  curl -fsSL --retry 3 -o "$tmp" "$SELF_URL" || { rm -f -- "$tmp"; die "could not download $SELF_URL"; }
+  chmod +x "$tmp" && mv -- "$tmp" "$dest" || die "could not write $dest"
+  echo "Installed: $dest"
+  case ":$PATH:" in
+    *":$HOME/.local/bin:"*) echo "Run: macos-desktop check" ;;
+    *) echo "Add ~/.local/bin to your PATH, then run: macos-desktop check" ;;
+  esac
+  SELF="$dest"; ME="macos-desktop"
+  case "$CMD" in -h|--help|help) echo; usage; exit 0 ;; esac
+  echo
+fi
 
+case "$CMD" in -h|--help|help) usage; exit 0 ;; esac
 current_engine() {
   local t; [ -r "$ENGINE_DIR/current.txt" ] || return 0
   t="$(tr -d '[:space:]' < "$ENGINE_DIR/current.txt")"
@@ -186,7 +212,7 @@ engine_use() {
   [ -x "$ENGINE_DIR/$t/bin/reims-ctl" ] || die "engine '$t' is not installed (engine install $t)"
   REIMS_CTL="$ENGINE_DIR/$t/bin/reims-ctl"
   if ! vm_exists "$VM"; then echo "$t" > "$ENGINE_DIR/current.txt"; echo "Now using engine $t."; return; fi
-  ! is_running || die "stop the VM before switching engines: $0 stop"
+  ! is_running || die "stop the VM before switching engines: $ME stop"
   local d; d="$(vm_dir)"
   if [ -f "$d/opencore.qcow2" ]; then
     cp -- "$d/opencore.qcow2" "$d/opencore.qcow2.$(date +%Y%m%d-%H%M%S).bak" && echo "Backed up opencore.qcow2."
@@ -306,7 +332,13 @@ target_name() { if [ "${#POS[@]}" -gt 0 ]; then echo "${POS[0]}"; elif [ "$VM_GI
 make_launchers() {
   local name="$1" script="$BIN_DIR/macos-desktop.sh" args q
   mkdir -p "$BIN_DIR"
-  [ "$(readlink -f "$0")" = "$(readlink -f "$script" 2>/dev/null || true)" ] || cp -- "$0" "$script"
+  if [ -n "$SELF" ]; then
+    [ "$SELF" = "$(readlink -f "$script" 2>/dev/null || true)" ] || cp -- "$SELF" "$script"
+  elif [ ! -f "$script" ]; then
+    command -v curl >/dev/null || die "curl is needed"
+    curl -fsSL --retry 3 -o "$script.new" "$SELF_URL" || { rm -f -- "$script.new"; die "could not download $SELF_URL"; }
+    mv -- "$script.new" "$script"
+  fi
   chmod +x "$script"
   args="start --vm $(printf %q "$name") --full-desktop"
   [ -n "${REIMS_CTL_CONFIG_DIR:-}" ] && args="$args --config-dir $(printf %q "$REIMS_CTL_CONFIG_DIR")"
@@ -351,7 +383,7 @@ remove_launchers() {
 }
 
 do_start() {
-  ! is_running || die "VM '$VM' already runs. Stop it first: $0 stop"
+  ! is_running || die "VM '$VM' already runs. Stop it first: $ME stop"
   if [ "$FULL" -eq 1 ]; then
     local dir bak; dir="$(vm_dir)"
     if [ -f "$dir/vm.toml" ]; then
@@ -377,7 +409,7 @@ do_create() {
     echo
   fi
   if [ -z "$REIMS_CTL" ]; then echo "No reims-vgpu engine found: installing the latest stable build."; engine_install stable; fi
-  ! vm_exists "$name" || die "a VM named '$name' already exists; pick another name or: $0 delete $name"
+  ! vm_exists "$name" || die "a VM named '$name' already exists; pick another name or: $ME delete $name"
   host_sizing
   cpus="${VCPUS:-$S_CPUS}"; mem="${MEMORY:-${S_MEM}G}"
   local a=(create "$name" --macos "$MACOS" --cpus "$cpus" --memory "$mem" --disk-size "${dgb}G")
@@ -399,7 +431,7 @@ VM '$name' is ready to install. In the macOS window that opens:
   2. Pick Reinstall macOS / Install macOS and choose that disk. The VM restarts a few times.
   3. Go through Setup Assistant until you see the desktop.
 Then run:
-  $0 finish $name
+  $ME finish $name
 That removes the installer and makes a menu entry, a desktop shortcut and a start-$name command.
 
 T
@@ -409,7 +441,7 @@ T
 
 do_finish() {
   local name d; name="$(target_name "$VM")"
-  vm_exists "$name" || die "no VM named '$name' (see: $0 list)"
+  vm_exists "$name" || die "no VM named '$name' (see: $ME list)"
   VM="$name"
   if "$REIMS_CTL" show "$name" 2>/dev/null | grep -Eq '^ *installer +' && ! "$REIMS_CTL" show "$name" | grep -Eq '^ *installer +none'; then
     ctl eject "$name"; echo "Installer removed (it is dropped at the next start if the VM is running)."
@@ -426,9 +458,9 @@ do_finish() {
 do_delete() {
   local name d answer; name="$(target_name "")"
   [ -n "$name" ] || die "usage: delete NAME"
-  vm_exists "$name" || die "no VM named '$name' (see: $0 list)"
+  vm_exists "$name" || die "no VM named '$name' (see: $ME list)"
   VM="$name"
-  ! is_running || die "VM '$name' is running. Stop it first: $0 stop --vm $name"
+  ! is_running || die "VM '$name' is running. Stop it first: $ME stop --vm $name"
   d="$(vm_dir)"
   if [ "$FORCE" -eq 0 ]; then
     echo "This deletes VM '$name' and everything in $d (its macOS disk included)."
@@ -500,7 +532,7 @@ case "$CMD" in
   check) do_check "${VM_DIR:-${REIMS_CTL_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}}}" "$(disk_gb "$DISK_SIZE")" ;;
   create) do_create ;;
   finish) do_finish ;;
-  list) [ -n "$REIMS_CTL" ] || die "reims-ctl not found; run: $0 engine install stable"; ctl list ;;
+  list) [ -n "$REIMS_CTL" ] || die "reims-ctl not found; run: $ME engine install stable"; ctl list ;;
   delete) do_delete ;;
   stop)
     is_running || { echo "VM '$VM' is not running."; exit 0; }

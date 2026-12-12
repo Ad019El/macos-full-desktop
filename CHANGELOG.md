@@ -10,6 +10,9 @@
   desktop shortcut, a Start-menu / app-menu entry and a `start-NAME` command.
 - `list` and `delete` (asks for the name first; removes launchers too).
 - Linux: the taskset CPU list option is now `--pin-cpus`; `--cpus` is the VM's vCPU count.
+- One-line install: `irm <raw url> | iex` (Windows) and `curl <raw url> | bash` (Linux) save the
+  script to the bin folder, so `finish` has a file to copy for `start-NAME`. Running it again
+  updates. `MFD_SELF_URL` picks a tag or a fork.
 
 ## 0.1.0
 

@@ -72,6 +72,28 @@ Never delete a VM, force-stop it, or run clean without --dry-run unless I ask.
 
 ## Install
 
+One line, no clone needed.
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/Ad019El/macos-full-desktop/main/macos-desktop.ps1 | iex
+```
+
+Linux:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Ad019El/macos-full-desktop/main/macos-desktop.sh | bash
+```
+
+That saves `macos-desktop` to `%LOCALAPPDATA%\macos-full-desktop\bin` (Windows) or
+`~/.local/bin` (Linux). On Windows it also goes on your PATH; on Linux, add `~/.local/bin` to
+your PATH if it isn't already. From a new terminal the commands below are then
+`macos-desktop check`, `macos-desktop create mymac`, ... Run the same line again to update.
+Set `MFD_SELF_URL` to install from a tag or a fork instead of `main`.
+
+Or clone it, which is the same tool with relative paths:
+
 ```powershell
 git clone https://github.com/Ad019El/macos-full-desktop
 cd macos-full-desktop
@@ -92,6 +114,9 @@ No installer. On Windows run `macos-desktop.cmd` (or the `.ps1`). On Linux:
 After `finish`, start it from the **desktop shortcut "macOS (mymac)"**, the Start menu
 (**macOS VMs**), or `start-mymac` in a new terminal. On Linux it's the same with
 `./macos-desktop.sh`. It makes an app-menu entry, a desktop shortcut and `~/.local/bin/start-mymac`.
+
+Installed with the one-liner? Use `macos-desktop check|create|finish` instead of the `.\...`
+forms above; it is the same script.
 
 `create` options:
 

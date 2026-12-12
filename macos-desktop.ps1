@@ -117,7 +117,7 @@ for ($i = 0; $i -lt $Rest.Count; $i++) {
         '--keep-zip'     { $KeepZip = $true }
         '--dry-run'      { $DryRun = $true }
         { $_ -notlike '-*' } { $Pos += $Rest[$i] }
-        default          { Fail "Unknown option '$($Rest[$i])'. Run '.\macos-desktop.ps1 help'." }
+        default          { Fail "Unknown option '$($Rest[$i])'. Run '$Me help'." }
     }
 }
 
@@ -273,7 +273,7 @@ function Set-QemuAffinity($proc) {
 
 # ---------- commands ----------
 function Do-Start {
-    if (Test-Running) { Fail "VM '$Vm' already runs. Stop it first: .\macos-desktop.ps1 stop" }
+    if (Test-Running) { Fail "VM '$Vm' already runs. Stop it first: $Me stop" }
     if (Get-Process wsmd -ErrorAction SilentlyContinue) {
         Write-Host "warning: WSM (wsmd) is running. It can capture and hide the full-desktop window. Quit WSM first if the window does not appear." -ForegroundColor Yellow
     }
@@ -322,7 +322,7 @@ function Find-Release([string]$which) {
         'nightly' { $rels | Where-Object { $_.tag_name -like 'nightly-*' } | Select-Object -First 1 }
         default   { $rels | Where-Object { $_.tag_name -eq $which } | Select-Object -First 1 }
     }
-    if (-not $r) { Fail "No release '$which' found. See: .\macos-desktop.ps1 engine list" }
+    if (-not $r) { Fail "No release '$which' found. See: $Me engine list" }
     return $r
 }
 
@@ -350,14 +350,14 @@ function Backup-OpenCore {
 }
 
 function Use-Engine([string]$tag) {
-    if (-not (Test-Path -LiteralPath (Join-Path $EngineDir "$tag\bin\reims-ctl.exe"))) { Fail "Engine '$tag' is not installed. Run: .\macos-desktop.ps1 engine install $tag" }
+    if (-not (Test-Path -LiteralPath (Join-Path $EngineDir "$tag\bin\reims-ctl.exe"))) { Fail "Engine '$tag' is not installed. Run: $Me engine install $tag" }
     $script:Exe = Join-Path $EngineDir "$tag\bin\reims-ctl.exe"
     if (-not (Test-VmExists $Vm)) {
         Set-Content -LiteralPath $CurrentFile -Value $tag
         Write-Host "Now using engine $tag."
         return
     }
-    if (Test-Running) { Fail "Stop the VM before switching engines: .\macos-desktop.ps1 stop" }
+    if (Test-Running) { Fail "Stop the VM before switching engines: $Me stop" }
     Backup-OpenCore
     Set-Content -LiteralPath $CurrentFile -Value $tag
     Write-Host "Now using engine $tag."
@@ -476,6 +476,52 @@ function Do-Clean {
 $AppHome = Split-Path $EngineDir -Parent
 $BinDir  = Join-Path $AppHome 'bin'
 
+# One-line install: `irm <raw url> | iex` runs with no script file on disk, so `finish` would
+# have nothing to copy into $BinDir. In that case the script saves a copy of itself first and
+# from then on runs like a normal install. MFD_SELF_URL points it at a tag or a fork.
+$SelfUrl  = if ($env:MFD_SELF_URL) { $env:MFD_SELF_URL } else { 'https://raw.githubusercontent.com/Ad019El/macos-full-desktop/main/macos-desktop.ps1' }
+$SelfPath = Join-Path $BinDir 'macos-desktop.ps1'
+
+function Save-Self([string]$dest) {
+    New-Item -ItemType Directory -Force -Path (Split-Path $dest -Parent) | Out-Null
+    $tmp = "$dest.new"
+    try {
+        # Windows PowerShell 5.1 still defaults to TLS 1.0 for web requests.
+        try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
+        Write-Host "Downloading macos-desktop to $dest ..."
+        Invoke-WebRequest -Uri $SelfUrl -OutFile $tmp
+    } catch {
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        Fail ("Could not download the script from $SelfUrl`n  $($_.Exception.Message)`n" +
+              "  Save it once and run that copy instead: Invoke-WebRequest $SelfUrl -OutFile macos-desktop.ps1")
+    }
+    Move-Item -LiteralPath $tmp -Destination $dest -Force
+}
+
+function Add-UserPath([string]$hint) {
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    if (-not (($userPath -split ';') -contains $BinDir)) {
+        [Environment]::SetEnvironmentVariable('Path', ((@($userPath, $BinDir) | Where-Object { $_ }) -join ';'), 'User')
+        Write-Host "Added $BinDir to your PATH (open a new terminal to use $hint)."
+    }
+}
+
+# How to tell the user to run this tool again: a piped/installed copy is `macos-desktop`,
+# a copy checked out from the repo is .\macos-desktop.ps1.
+$Piped = -not $PSCommandPath -or -not (Test-Path -LiteralPath $PSCommandPath)
+$Me = if ($Piped -or (Split-Path $PSCommandPath -Parent) -eq $BinDir) { 'macos-desktop' } else { '.\macos-desktop.ps1' }
+
+if ($Piped) {
+    Save-Self $SelfPath
+    Set-Content -LiteralPath (Join-Path $BinDir 'macos-desktop.cmd') -Encoding ASCII `
+        -Value "@echo off`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0macos-desktop.ps1`" %*`r`n"
+    if (-not $NoPath) { Add-UserPath 'macos-desktop' }
+    Write-Host "Installed: $SelfPath"
+    if (($env:Path -split ';') -contains $BinDir) { Write-Host "Run: macos-desktop check" }
+    else { Write-Host "Run: macos-desktop check   (in a new terminal, or now: `"$SelfPath`" check)" }
+    Write-Host ""
+}
+
 if (-not ('HostCpu' -as [type])) {
 Add-Type -TypeDefinition @'
 using System.Runtime.InteropServices;
@@ -592,22 +638,20 @@ function Get-StartArgs([string]$name, [string]$script) {
 
 function New-Launchers([string]$name) {
     New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
-    $script = Join-Path $BinDir 'macos-desktop.ps1'
-    if ($PSCommandPath -ne $script) { Copy-Item -LiteralPath $PSCommandPath -Destination $script -Force }
-    $startArgs = Get-StartArgs $name $script
+    $self = Join-Path $BinDir 'macos-desktop.ps1'
+    if ($Piped) {
+        if (-not (Test-Path -LiteralPath $self)) { Save-Self $self }
+    } elseif ([IO.Path]::GetFullPath($PSCommandPath) -ne [IO.Path]::GetFullPath($self)) {
+        Copy-Item -LiteralPath $PSCommandPath -Destination $self -Force
+    }
+    $startArgs = Get-StartArgs $name $self
 
     # A command: start-NAME
     $cmdFile = Join-Path $BinDir "start-$name.cmd"
     Set-Content -LiteralPath $cmdFile -Encoding ASCII -Value "@echo off`r`npowershell $startArgs %*"
     Write-Host "Command: start-$name  ($cmdFile)"
 
-    if (-not $NoPath) {
-        $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-        if (-not (($userPath -split ';') -contains $BinDir)) {
-            [Environment]::SetEnvironmentVariable('Path', ((@($userPath, $BinDir) | Where-Object { $_ }) -join ';'), 'User')
-            Write-Host "Added $BinDir to your PATH (open a new terminal to use start-$name)."
-        }
-    }
+    if (-not $NoPath) { Add-UserPath "start-$name" }
 
     if (-not $NoShortcut) {
         $icon = $null
@@ -664,7 +708,7 @@ function Do-Create {
         Write-Host "No reims-vgpu engine found: installing the latest stable build."
         Install-Engine 'stable'
     }
-    if (Test-VmExists $name) { Fail "A VM named '$name' already exists. Pick another name, or: .\macos-desktop.ps1 delete $name" }
+    if (Test-VmExists $name) { Fail "A VM named '$name' already exists. Pick another name, or: $Me delete $name" }
 
     $s = Get-HostSizing
     $cpus = if ($Cpus) { $Cpus } else { $s.Cpus }
@@ -693,7 +737,7 @@ VM '$name' is ready to install. In the macOS window that opens:
   2. Pick Reinstall macOS / Install macOS and choose that disk. The VM restarts a few times.
   3. Go through Setup Assistant until you see the desktop.
 Then run:
-  .\macos-desktop.cmd finish $name
+  $Me finish $name
 That removes the installer and makes a desktop shortcut and a start-$name command.
 
 "@
@@ -704,7 +748,7 @@ That removes the installer and makes a desktop shortcut and a start-$name comman
 
 function Do-Finish {
     $name = Get-TargetName $Vm
-    if (-not (Test-VmExists $name)) { Fail "No VM named '$name'. See: .\macos-desktop.ps1 list" }
+    if (-not (Test-VmExists $name)) { Fail "No VM named '$name'. See: $Me list" }
     $show = & $Exe show $name 2>$null
     if ($show | Select-String -Pattern '^\s*installer\s+(?!none)') { Invoke-Ctl eject $name; Write-Host "Installer removed (it is dropped at the next start if the VM is running)." }
     else { Write-Host "No installer attached." }
@@ -719,16 +763,16 @@ function Do-Finish {
 }
 
 function Do-List {
-    if (-not $Exe) { Fail "reims-ctl not found. Run: .\macos-desktop.ps1 engine install stable" }
+    if (-not $Exe) { Fail "reims-ctl not found. Run: $Me engine install stable" }
     Invoke-Ctl list
 }
 
 function Do-Delete {
     $name = Get-TargetName $null
     if (-not $name) { Fail "Usage: delete NAME" }
-    if (-not (Test-VmExists $name)) { Fail "No VM named '$name'. See: .\macos-desktop.ps1 list" }
+    if (-not (Test-VmExists $name)) { Fail "No VM named '$name'. See: $Me list" }
     $script:Vm = $name
-    if (Test-Running) { Fail "VM '$name' is running. Stop it first: .\macos-desktop.ps1 stop -Vm $name" }
+    if (Test-Running) { Fail "VM '$name' is running. Stop it first: $Me stop -Vm $name" }
     $d = Get-VmDir $name
     if (-not $Force) {
         Write-Host "This deletes VM '$name' and everything in $d (its macOS disk included)." -ForegroundColor Yellow
@@ -738,6 +782,27 @@ function Do-Delete {
     Invoke-Ctl delete $name --yes
     Remove-Launchers $name
     Write-Host "Deleted '$name'."
+}
+
+function Show-Help {
+    Write-Host @"
+macos-desktop: check, create, install and run reims-vgpu macOS VMs.
+
+  check                 can this PC run a macOS VM? (nothing is downloaded)
+  create [NAME]         download macOS from Apple, create the VM, boot the installer
+  finish [NAME]         after macOS is installed: remove the installer, make the
+                        desktop shortcut and the start-NAME command
+  list                  list VMs
+  delete NAME           delete a VM and its launchers (asks first)
+  start | stop | status | cores
+  engine list|install|use|remove   reims-vgpu builds (stable, nightly, TAG)
+  clean [--dry-run]     download cache, old engines, logs, installers
+
+Common options: -FullDesktop, -Vm NAME, -ReimsCtl PATH, -MacOS tahoe, -DiskSize 128G,
+                -Offline, -NoPin, -NoPath, -NoShortcut. See README.md for the rest.
+
+Run it again as: macos-desktop <command>
+"@
 }
 
 switch ($Command) {
@@ -752,5 +817,5 @@ switch ($Command) {
     'stop'   { Do-Stop }
     'status' { Do-Status }
     'cores'  { Show-Cores }
-    default  { Get-Help $PSCommandPath -Detailed }
+    default  { if ($PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath)) { Get-Help $PSCommandPath -Detailed } else { Show-Help } }
 }

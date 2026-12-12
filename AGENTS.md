@@ -16,6 +16,10 @@ You are helping a user run macOS in a VM with this toolbox (`macos-desktop.ps1` 
 | Switch reims-vgpu build | `engine list`, `engine install stable\|nightly` | same |
 | Free disk space | `clean --dry-run`, then `clean` | same |
 
+No clone needed: on Windows `irm https://raw.githubusercontent.com/Ad019El/macos-full-desktop/main/macos-desktop.ps1 | iex`
+and on Linux `curl -fsSL https://raw.githubusercontent.com/Ad019El/macos-full-desktop/main/macos-desktop.sh | bash`
+save a copy to the bin folder; the commands above then run as `macos-desktop ...`.
+
 ## Workflow
 
 1. Run `check` first and show the user the result. If anything is `[FAIL]`, explain the fix it
