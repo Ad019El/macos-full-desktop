@@ -169,9 +169,21 @@ $data = Resolve-Dir $DataDir   $env:REIMS_CTL_DATA_DIR   (Join-Path $WsmRuntime 
 if ($cfg)  { $env:REIMS_CTL_CONFIG_DIR = $cfg }
 if ($data) { $env:REIMS_CTL_DATA_DIR = $data }
 
+# Runs reims-ctl for an answer the script reads, keeping its stderr out of the script's own error
+# stream: a new reims-ctl prints a one-time update notice on stderr, and Windows PowerShell 5.1 at
+# $ErrorActionPreference = 'Stop' turns a native program's stderr into a terminating error, which
+# would end the script before it used the answer.
+function Get-CtlOutput {
+    param([string[]]$CtlArgs)
+    $was = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { return @(& $Exe @CtlArgs 2>$null) }
+    finally { $ErrorActionPreference = $was }
+}
+
 function Get-VmToml {
     if (-not $Exe) { return $null }
-    $dir = (& $Exe list 2>$null | Select-String -Pattern "^\s*$([regex]::Escape($Vm))\s+\S+\s+\S+\s+\S+\s+\S+\s+(.+)$")
+    $dir = (Get-CtlOutput -CtlArgs @('list') | Select-String -Pattern "^\s*$([regex]::Escape($Vm))\s+\S+\s+\S+\s+\S+\s+\S+\s+(.+)$")
     if ($dir) {
         $p = $dir.Matches[0].Groups[1].Value.Trim() -replace '^~', $HOME
         return (Join-Path $p 'vm.toml')
@@ -182,12 +194,16 @@ function Get-VmToml {
 
 
 function Invoke-Ctl {
-    & $Exe @args
+    # A native program's stderr is not an error: a new reims-ctl's one-time notice lands there,
+    # and the exit code below is what says the command failed.
+    $was = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & $Exe @args } finally { $ErrorActionPreference = $was }
     if ($LASTEXITCODE -ne 0) { Fail "reims-ctl $($args -join ' ') failed (exit $LASTEXITCODE)." }
 }
 
 function Test-Running {
-    $out = & $Exe list 2>$null | Select-String -Pattern "^\s*$([regex]::Escape($Vm))\s+(\S+)"
+    $out = Get-CtlOutput -CtlArgs @('list') | Select-String -Pattern "^\s*$([regex]::Escape($Vm))\s+(\S+)"
     if (-not $out) { Fail "No VM named '$Vm'. Check -Vm, or run: & '$Exe' list" }
     return $out.Matches[0].Groups[1].Value -ne 'stopped'
 }
@@ -362,7 +378,9 @@ function Use-Engine([string]$tag) {
     Set-Content -LiteralPath $CurrentFile -Value $tag
     Write-Host "Now using engine $tag."
     Write-Host "Updating the VM's OpenCore image to this engine's drivers (same Mac identity)..."
-    & $Exe update-opencore $Vm
+    $was = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & $Exe update-opencore $Vm } finally { $ErrorActionPreference = $was }
     if ($LASTEXITCODE -ne 0) { Write-Host "warning: update-opencore failed; reims-ctl start will try again. Your old image is backed up." -ForegroundColor Yellow }
 }
 
@@ -469,7 +487,7 @@ function Do-Clean {
         if ($DryRun) { Write-Host "would ask reims-ctl to delete: $($Installers -join ', ')" } else { Invoke-Ctl downloads delete @Installers }
     }
     Write-Host ("{0} {1}." -f $(if ($DryRun) { 'Would free' } else { 'Freed' }), (Format-Size $freed))
-    if (-not $Installers -and $Exe) { Write-Host "macOS installer downloads (delete with -Installers NAME):"; & $Exe downloads }
+    if (-not $Installers -and $Exe) { Write-Host "macOS installer downloads (delete with -Installers NAME):"; Invoke-Ctl downloads }
 }
 
 # ---------- toolbox: check, create, finish, list, delete ----------
@@ -535,11 +553,11 @@ public static class HostCpu {
 
 function Test-VmExists([string]$name) {
     if (-not $Exe) { return $false }
-    return [bool](& $Exe list 2>$null | Select-String -Pattern "^\s*$([regex]::Escape($name))\s+\S+")
+    return [bool](Get-CtlOutput -CtlArgs @('list') | Select-String -Pattern "^\s*$([regex]::Escape($name))\s+\S+")
 }
 
 function Get-VmDir([string]$name) {
-    $l = & $Exe list 2>$null | Select-String -Pattern "^\s*$([regex]::Escape($name))\s+\S+\s+\S+\s+\S+\s+\S+\s+(.+)$"
+    $l = Get-CtlOutput -CtlArgs @('list') | Select-String -Pattern "^\s*$([regex]::Escape($name))\s+\S+\s+\S+\s+\S+\s+\S+\s+(.+)$"
     if ($l) { return ($l.Matches[0].Groups[1].Value.Trim() -replace '^~', $HOME) }
     return $null
 }
@@ -612,7 +630,7 @@ function Do-Check([string]$targetDir, [int]$diskGB = 128, [switch]$OfflineInstal
 
     if (-not (Test-Path (Join-Path $env:SystemRoot 'System32\vulkan-1.dll'))) { Bad "No Vulkan runtime found. Install or update your GPU driver (Intel, NVIDIA or AMD)." }
     elseif ($Exe) {
-        $gpus = @(& $Exe gpus 2>$null | Where-Object { $_ -match '^\s*\d+\.\s' })
+        $gpus = @(Get-CtlOutput -CtlArgs @('gpus') | Where-Object { $_ -match '^\s*\d+\.\s' })
         if ($gpus.Count -gt 0) { foreach ($g in $gpus) { Pass ("Vulkan GPU: " + (($g.Trim() -replace '\s+\[.*$', '') -replace '^\d+\.\s*', '')) } }
         else { Bad "No Vulkan GPU found by reims-ctl. Update your GPU driver." }
     } else { Pass "Vulkan runtime present (GPUs are listed once the engine is installed)" }
@@ -749,7 +767,7 @@ That removes the installer and makes a desktop shortcut and a start-$name comman
 function Do-Finish {
     $name = Get-TargetName $Vm
     if (-not (Test-VmExists $name)) { Fail "No VM named '$name'. See: $Me list" }
-    $show = & $Exe show $name 2>$null
+    $show = Get-CtlOutput -CtlArgs @('show', $name)
     if ($show | Select-String -Pattern '^\s*installer\s+(?!none)') { Invoke-Ctl eject $name; Write-Host "Installer removed (it is dropped at the next start if the VM is running)." }
     else { Write-Host "No installer attached." }
     $d = Get-VmDir $name

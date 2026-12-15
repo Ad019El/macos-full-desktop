@@ -13,6 +13,8 @@
 - One-line install: `irm <raw url> | iex` (Windows) and `curl <raw url> | bash` (Linux) save the
   script to the bin folder, so `finish` has a file to copy for `start-NAME`. Running it again
   updates. `MFD_SELF_URL` picks a tag or a fork.
+- `engine install` / `engine use`: a new reims-ctl's one-time update notice on stderr no longer
+  ends the switch before it saves the engine, on Windows PowerShell 5.1.
 
 ## 0.1.0
 
