@@ -183,11 +183,8 @@ function Get-CtlOutput {
 
 function Get-VmToml {
     if (-not $Exe) { return $null }
-    $dir = (Get-CtlOutput -CtlArgs @('list') | Select-String -Pattern "^\s*$([regex]::Escape($Vm))\s+\S+\s+\S+\s+\S+\s+\S+\s+(.+)$")
-    if ($dir) {
-        $p = $dir.Matches[0].Groups[1].Value.Trim() -replace '^~', $HOME
-        return (Join-Path $p 'vm.toml')
-    }
+    $p = Get-VmDir $Vm
+    if ($p) { return (Join-Path $p 'vm.toml') }
     if ($env:REIMS_CTL_DATA_DIR) { return (Join-Path $env:REIMS_CTL_DATA_DIR "vms\$Vm\vm.toml") }
     return $null
 }
@@ -557,7 +554,9 @@ function Test-VmExists([string]$name) {
 }
 
 function Get-VmDir([string]$name) {
-    $l = Get-CtlOutput -CtlArgs @('list') | Select-String -Pattern "^\s*$([regex]::Escape($name))\s+\S+\s+\S+\s+\S+\s+\S+\s+(.+)$"
+    # show's "directory" line is stable where list's columns gain or split fields (MEMORY became
+    # "12 GB" in reims-ctl 2026-12-28).
+    $l = Get-CtlOutput -CtlArgs @('show', $name) | Select-String -Pattern '^\s*directory\s+(.+)$' | Select-Object -First 1
     if ($l) { return ($l.Matches[0].Groups[1].Value.Trim() -replace '^~', $HOME) }
     return $null
 }

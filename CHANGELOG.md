@@ -15,6 +15,9 @@
   updates. `MFD_SELF_URL` picks a tag or a fork.
 - `engine install` / `engine use`: a new reims-ctl's one-time update notice on stderr no longer
   ends the switch before it saves the engine, on Windows PowerShell 5.1.
+- The VM folder is read from `reims-ctl show`'s `directory` line, so `backup`, `start`, `finish`
+  and `clean --logs` keep finding the VM after reims-ctl 2026-12-28 changed `list`'s memory column
+  from `12G` to `12 GB`.
 
 ## 0.1.0
 
